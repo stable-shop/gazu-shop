@@ -1220,7 +1220,7 @@ class StoreController extends Controller
 
         // Гуртові ціни — eager-load лише для залогінених клієнтів з групою.
         $user = auth()->user();
-        $gid = $user?->customer_group_id;
+        $gid = \App\Models\Product::priceGroupIdFor($user);
 
         $items = Product::query()
             ->where('is_active', true)
@@ -1379,7 +1379,7 @@ class StoreController extends Controller
         if (empty($ids)) return response()->json(['items' => []]);
         $ids = array_slice($ids, 0, 12);
         $user = auth()->user();
-        $gid = $user?->customer_group_id;
+        $gid = \App\Models\Product::priceGroupIdFor($user);
         $products = \App\Models\Product::query()
             ->whereIn('id', $ids)
             ->where('is_active', true)

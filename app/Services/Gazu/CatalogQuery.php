@@ -33,7 +33,8 @@ class CatalogQuery
      * запитами, тож static-кеш віддавав би лічильники/курс/дерево іншого
      * запиту (напр. фасети попереднього авто) аж до перезапуску.
      */
-    private ?string $basePriceExpr = null;
+    /** @var array<string,string> кеш SQL-виразів ціни по парі колонок. */
+    private array $currencyExprCache = [];
     private array $subtreeCountCache = [];
     private ?array $categoryTree = null;
 
@@ -68,8 +69,31 @@ class CatalogQuery
     {
         $expr = $this->currencyPriceExpr();
         $factor = $this->markupFactor();
+        $marked = $factor === 1.0 ? $expr : sprintf('(%s * %.6F)', $expr, $factor);
 
-        return $factor === 1.0 ? $expr : sprintf('(%s * %.6F)', $expr, $factor);
+        // Фіксована ціна групи («Гуртові ціни» в картці) головніша за націнку — ту саму
+        // логіку застосовує Product::priceViewForUser. Лише рядки без порога (від 1 шт).
+        $gid = $this->priceGroupId();
+        if ($gid > 0 && \Schema::hasTable('product_group_prices')) {
+            $fixed = $this->currencyPriceExpr('gp.price', 'gp.price_currency');
+
+            return sprintf(
+                '(COALESCE((SELECT %s FROM product_group_prices gp WHERE gp.product_id = products.id AND gp.customer_group_id = %d AND gp.min_quantity <= 1 LIMIT 1), %s))',
+                $fixed, $gid, $marked
+            );
+        }
+
+        return $marked;
+    }
+
+    /** Група, чиї фіксовані ціни діють для поточного покупця (гість → «стандартна» при націнці). */
+    private function priceGroupId(): int
+    {
+        try {
+            return Product::priceGroupIdFor(auth()->user());
+        } catch (\Throwable) {
+            return 0;
+        }
     }
 
     /** Множник націнки для поточного користувача (гість → стандартна група). */
@@ -84,21 +108,22 @@ class CatalogQuery
         return $percent === 0.0 ? 1.0 : max(0.0, 1 + $percent / 100);
     }
 
-    private function currencyPriceExpr(): string
+    private function currencyPriceExpr(string $priceCol = 'products.price', string $curCol = 'products.price_currency'): string
     {
-        if ($this->basePriceExpr !== null) {
-            return $this->basePriceExpr;
+        $ck = $priceCol.'|'.$curCol;
+        if (isset($this->currencyExprCache[$ck])) {
+            return $this->currencyExprCache[$ck];
         }
 
-        $raw = 'products.price';
+        $raw = $priceCol;
         if (! \Schema::hasColumn('products', 'price_currency') || ! \Schema::hasTable('currencies')) {
-            return $this->basePriceExpr = $raw;
+            return $this->currencyExprCache[$ck] = $raw;
         }
 
         $map = \App\Models\Currency::availableMap();
         $base = $map ? \App\Models\Currency::baseCode() : null;
         if (! $map || ! $base) {
-            return $this->basePriceExpr = $raw;
+            return $this->currencyExprCache[$ck] = $raw;
         }
         $base = strtoupper($base);
 
@@ -115,10 +140,10 @@ class CatalogQuery
         }
 
         if ($cases === '') {
-            return $this->basePriceExpr = $raw;
+            return $this->currencyExprCache[$ck] = $raw;
         }
 
-        return $this->basePriceExpr = "($raw / (CASE UPPER(COALESCE(products.price_currency, '{$base}')){$cases} ELSE 1 END))";
+        return $this->currencyExprCache[$ck] = "($raw / (CASE UPPER(COALESCE({$curCol}, '{$base}')){$cases} ELSE 1 END))";
     }
 
     public function category(): ?Category
@@ -320,7 +345,7 @@ class CatalogQuery
         ]);
         $vh = trim($vehicle, '|') !== '' ? md5($vehicle) : '0';
 
-        return "catalog:agg:$kind:cat=$catId:q=".md5($search).":stock=$stock:f=$fh:v=$vh:m=".$this->markupFactor();
+        return "catalog:agg:$kind:cat=$catId:q=".md5($search).":stock=$stock:f=$fh:v=$vh:m=".$this->markupFactor().":g=".$this->priceGroupId();
     }
 
     public function selectedBrands(): array
@@ -344,7 +369,7 @@ class CatalogQuery
 
         // Гуртові ціни — лише для залогінених клієнтів з групою (уникаємо N+1
         // при персональному ціноутворенні; гості йдуть із ResponseCache).
-        if ($gid = auth()->user()?->customer_group_id) {
+        if ($gid = $this->priceGroupId()) {
             $q->with(['groupPrices' => fn ($r) => $r->where('customer_group_id', $gid)]);
         }
 

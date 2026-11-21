@@ -126,4 +126,30 @@ class CatalogPriceCurrencyTest extends TestCase
 
         \Modules\PricingMarkup\Services\MarkupPricing::flush(); // статичний кеш групи не має текти в інші тести
     }
+
+    public function test_price_filter_uses_fixed_group_price_for_guest(): void
+    {
+        \Modules\PricingMarkup\Services\MarkupPricing::flush();
+        \App\Models\CustomerGroup::query()->delete();
+        $g = \App\Models\CustomerGroup::create([
+            'name' => 'retail2', 'display_name' => 'Роздріб', 'markup_percentage' => 100,
+            'discount_percentage' => 0, 'is_default' => true, 'is_active' => true, 'sort_order' => 0,
+        ]);
+        \Modules\PricingMarkup\Services\MarkupPricing::flush();
+
+        $withRow = $this->product('З фіксованою', 5000, 'UAH');   // націнка дала б 10000, але ціна групи 6591
+        $plain = $this->product('Без рядка', 5000, 'UAH');        // 10000
+        \App\Models\ProductGroupPrice::create([
+            'product_id' => $withRow->id, 'customer_group_id' => $g->id,
+            'price' => 6591, 'price_currency' => 'UAH', 'min_quantity' => 1,
+        ]);
+
+        $ids = $this->query('/catalog?min=6000&max=7000')->paginate(null)->pluck('id')->all();
+        $this->assertSame([$withRow->id], $ids, 'фільтр має рахувати ціну групи 6591, а не 10000');
+
+        $asc = $this->query('/catalog?sort=price-asc')->paginate(null)->pluck('id')->all();
+        $this->assertSame([$withRow->id, $plain->id], $asc);
+
+        \Modules\PricingMarkup\Services\MarkupPricing::flush();
+    }
 }

@@ -414,6 +414,16 @@ class Product extends Model
      * Рядок гуртової ціни для групи. Бере із завантаженого relation
      * (eager-load у CatalogQuery), якщо є — інакше точковий запит. Уникає N+1.
      */
+    /**
+     * Група, чиї фіксовані ціни діють для покупця: група залогіненого; з модулем
+     * pricing_markup — гість/клієнт без групи отримують «стандартну». 0 — немає.
+     * Єдине місце правди для priceViewForUser і eager-load у списках.
+     */
+    public static function priceGroupIdFor(?User $user): int
+    {
+        return (int) \App\Support\Hooks::filter('pricing.price_group_id', $user?->customer_group_id, $user);
+    }
+
     private function groupPriceRowFor(int $groupId): ?ProductGroupPrice
     {
         if ($this->relationLoaded('groupPrices')) {
@@ -462,29 +472,40 @@ class Product extends Model
         $fromQty = null;
         $fromPrice = null;
 
-        if ($user && $user->customer_group_id) {
-            // Модуль pricing_markup вимикає фіксовані рядки з вкладки «Гуртові ціни»:
-            // ціну групи тоді задає лише «база + % націнки» (зміна націнки/бази діє одразу).
-            $useRows = (bool) \App\Support\Hooks::filter('pricing.use_group_price_rows', true, $user);
-            $row = $useRows ? $this->groupPriceRowFor((int) $user->customer_group_id) : null;
+        // Група, чиї фіксовані ціни («Гуртові ціни» в картці товару) діють для цього
+        // покупця. Без pricing_markup це група залогіненого; з ним гість і клієнт без
+        // групи отримують «стандартну» групу (її фіксована ціна — для всіх незалогінених).
+        $gid = static::priceGroupIdFor($user);
+        $explicitApplied = false;
+
+        if ($gid > 0) {
+            $row = $this->groupPriceRowFor($gid);
             if ($row) {
                 $min = max(1, (int) $row->min_quantity);
+                $fixed = round((float) $row->display_price, 2);
                 if ($qty >= $min) {
-                    // explicit гуртова ціна — головніша за склад.
-                    $price = round((float) $row->display_price, 2);
+                    // explicit гуртова ціна — головніша за склад і за націнку.
+                    $price = $fixed;
+                    $explicitApplied = true;
+                    // З націнкою фіксована ціна групи сама є «звичайною» для цього
+                    // покупця (не знижка від націненої) — перекресленої ціни немає.
+                    // Порогова ціна (від N шт) лишається знижкою.
+                    if ($min <= 1 && \App\Support\Hooks::filter('pricing.fixed_price_is_regular', false, $user)) {
+                        $regular = $fixed;
+                    }
                 } else {
                     // поріг ще не досягнуто → підказка, ціна поки звичайна.
                     $fromQty = $min;
-                    $fromPrice = round((float) $row->display_price, 2);
+                    $fromPrice = $fixed;
                 }
             }
+        }
 
-            // %-знижка групи — лише якщо explicit ціна не застосувалась.
-            if ($price >= $regular - 0.01) {
-                $group = $user->customerGroup;
-                if ($group && $group->is_active && (float) $group->discount_percentage > 0) {
-                    $price = round($base * (1 - (float) $group->discount_percentage / 100), 2);
-                }
+        // %-знижка групи — лише для залогіненого і лише якщо explicit ціна не застосувалась.
+        if ($user && $user->customer_group_id && ! $explicitApplied && $price >= $regular - 0.01) {
+            $group = $user->customerGroup;
+            if ($group && $group->is_active && (float) $group->discount_percentage > 0) {
+                $price = round($base * (1 - (float) $group->discount_percentage / 100), 2);
             }
         }
 

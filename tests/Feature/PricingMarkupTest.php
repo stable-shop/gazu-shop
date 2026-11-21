@@ -158,28 +158,92 @@ class PricingMarkupTest extends TestCase
         $this->assertTrue($pv['is_group'], 'тут знижка є — перекреслена ціна доречна');
     }
 
-    public function test_fixed_group_price_row_does_not_override_markup(): void
+    private function fixedRow(Product $p, CustomerGroup $g, float $price, int $min = 1, string $cur = 'UAH'): void
     {
-        // Фіксований рядок із вкладки «Гуртові ціни» не має перекривати націнку:
-        // змінили націнку або базу — ціна перераховується.
-        $group = $this->group('Оптовий', 65, default: true);
-        $p = $this->product(1000);
         \App\Models\ProductGroupPrice::create([
-            'product_id' => $p->id,
-            'customer_group_id' => $group->id,
-            'price' => 100,
-            'price_currency' => 'UAH',
-            'min_quantity' => 1,
+            'product_id' => $p->id, 'customer_group_id' => $g->id,
+            'price' => $price, 'price_currency' => $cur, 'min_quantity' => $min,
         ]);
+    }
 
-        $pv = $p->fresh()->priceViewForUser($this->user($group));
-        $this->assertSame(1650.0, $pv['price'], 'база 1000 + 65 %, фіксований рядок ігнорується');
+    public function test_fixed_group_price_beats_markup_for_guest_via_default_group(): void
+    {
+        // Гість = «стандартна» група. Якщо в «Гуртових цінах» для неї задана ціна —
+        // показується саме вона, а не база + націнка.
+        $default = $this->group('Стандартна', 100, default: true);
+        $p = $this->product(5000);
+        $this->fixedRow($p, $default, 6591);
+
+        $pv = $p->fresh()->priceViewForUser(null);
+
+        $this->assertSame(6591.0, $pv['price'], 'фіксована ціна групи головніша за 5000 + 100 % = 10000');
+        $this->assertSame(6591.0, $pv['regular'], 'це звичайна ціна групи — без перекресленої');
         $this->assertFalse($pv['is_group']);
+    }
 
-        $group->update(['markup_percentage' => 80]);
+    public function test_without_fixed_row_markup_applies(): void
+    {
+        $default = $this->group('Стандартна', 100, default: true);
+        $other = $this->group('Оптовий', 65);
+        $p = $this->product(5000);
+        $this->fixedRow($p, $other, 1); // рядок ІНШОЇ групи гостя не стосується
+
+        $this->assertSame(10000.0, $p->fresh()->priceViewForUser(null)['price']);
+    }
+
+    public function test_logged_in_group_uses_its_own_fixed_row_not_the_default_one(): void
+    {
+        $default = $this->group('Стандартна', 100, default: true);
+        $opt = $this->group('Оптовий', 65);
+        $p = $this->product(5000);
+        $this->fixedRow($p, $default, 6591);
+        $this->fixedRow($p, $opt, 5500);
+
+        $p = $p->fresh();
+        $this->assertSame(5500.0, $p->priceViewForUser($this->user($opt))['price']);
+        $this->assertSame(6591.0, $p->priceViewForUser(null)['price']);
+    }
+
+    public function test_markup_change_does_not_move_a_fixed_price_but_moves_the_rest(): void
+    {
+        $default = $this->group('Стандартна', 100, default: true);
+        $p = $this->product(1000);
+        $q = $this->product(1000);
+        $this->fixedRow($p, $default, 1300);
+
+        $default->update(['markup_percentage' => 50]);
         MarkupPricing::flush();
-        $pv = $p->fresh()->priceViewForUser($this->user($group->fresh()));
-        $this->assertSame(1800.0, $pv['price'], 'зміна націнки діє одразу');
+
+        $this->assertSame(1300.0, $p->fresh()->priceViewForUser(null)['price']);
+        $this->assertSame(1500.0, $q->fresh()->priceViewForUser(null)['price']);
+    }
+
+    public function test_quantity_tier_row_is_a_discount_from_the_marked_up_price(): void
+    {
+        $default = $this->group('Стандартна', 100, default: true);
+        $p = $this->product(1000);
+        $this->fixedRow($p, $default, 1500, min: 5);
+        $p = $p->fresh();
+
+        $one = $p->priceViewForUser(null, 1);
+        $this->assertSame(2000.0, $one['price']);
+        $this->assertSame(5, $one['group_from_qty']);
+
+        $five = $p->priceViewForUser(null, 5);
+        $this->assertSame(1500.0, $five['price']);
+        $this->assertSame(2000.0, $five['regular']);
+        $this->assertTrue($five['is_group']);
+    }
+
+    public function test_group_discount_percent_does_not_override_fixed_price(): void
+    {
+        $g = $this->group('Акційна', 50, default: true);
+        $g->update(['discount_percentage' => 10]);
+        MarkupPricing::flush();
+        $p = $this->product(1000);
+        $this->fixedRow($p, $g, 1200);
+
+        $this->assertSame(1200.0, $p->fresh()->priceViewForUser($this->user($g->fresh()))['price']);
     }
 
     public function test_default_group_resolution_is_exposed(): void

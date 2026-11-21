@@ -101,11 +101,18 @@ class PricingMarkupServiceProvider extends ServiceProvider
             return MarkupPricing::apply((float) $base, $user);
         }, 10, 'pricing_markup');
 
-        // Націнка головніша за фіксовані гуртові ціни з вкладки «Гуртові ціни»:
-        // поки модуль увімкнений, ці рядки не застосовуються (дані лишаються в БД).
-        Hooks::addFilter('pricing.use_group_price_rows', function (mixed $use, mixed $user = null) {
-            return MarkupPricing::enabled() ? false : $use;
+        // Фіксована ціна з вкладки «Гуртові ціни» головніша за націнку: група покупця
+        // (гість/без групи → «стандартна») бере свою фіксовану ціну, якщо вона є.
+        Hooks::addFilter('pricing.price_group_id', function (mixed $gid, mixed $user = null) {
+            if (! MarkupPricing::enabled()) {
+                return $gid;
+            }
+
+            return MarkupPricing::groupFor($user)?->id ?? $gid;
         }, 10, 'pricing_markup');
+
+        // З націнкою фіксована ціна групи є її «звичайною» ціною (без перекресленої).
+        Hooks::addFilter('pricing.fixed_price_is_regular', fn (mixed $v) => MarkupPricing::enabled() ? true : $v, 10, 'pricing_markup');
     }
 
     /**
