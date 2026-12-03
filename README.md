@@ -30,7 +30,7 @@
 ## Quick start
 
 ```bash
-git clone https://github.com/shuralco/gazu-shop my-shop
+git clone https://github.com/stable-shop/gazu-shop my-shop
 cd my-shop
 composer install && npm install
 cp .env.example .env && php artisan key:generate
