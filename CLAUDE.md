@@ -133,7 +133,7 @@ Local commits (`f58a7bcb`, `de1164e0`, `c2720278`, `e6f6dd52`, `301729b5`, `9f73
 
 - vladpowerpro@gmail.com — owner, Ukrainian, builds Laravel e-commerce sites
 - Has TWO local clones: `~/projects/gazu-shop` (primary), `~/simpleshop` (synced)
-- One GitHub remote: `github.com/shuralco/gazu-shop`
+- One GitHub remote: `github.com/stable-shop/gazu-shop`
 - Continuous-iteration preference: don't stall for user-prompt during deploys/bg-pollers
 - Self-tests UI via MCP Chrome — never asks user to run curl/DevTools
 - Coolify server: `localhost` (Hetzner 23.88.115.55)

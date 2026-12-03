@@ -21,7 +21,7 @@ hosting provider, see [DEPLOY.md](DEPLOY.md) after step 9.
 ### 1. Clone
 
 ```bash
-git clone https://github.com/shuralco/gazu-shop my-shop
+git clone https://github.com/stable-shop/gazu-shop my-shop
 cd my-shop
 ```
 
