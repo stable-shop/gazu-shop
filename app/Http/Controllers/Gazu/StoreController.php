@@ -1199,6 +1199,8 @@ class StoreController extends Controller
                 $like = '%'.$v.'%';
                 $w->orWhere('sku', 'like', $like)
                   ->orWhere('barcode', 'like', $like)
+                  ->orWhere('cross_code', 'like', $like)
+                  ->orWhere('extra_codes', 'like', $like)
                   ->orWhere('manufacturer', 'like', $like)
                   ->orWhere('title', 'like', $like)
                   ->orWhere('analogs', 'like', $like)
@@ -1209,10 +1211,13 @@ class StoreController extends Controller
                 $w->orWhere('title', 'like', $like)
                   ->orWhere('search_tags', 'like', $like);
             }
-            // Normalized SKU search (без separators) — knows 06A115561B == "06A 115 561 B"
-            if (mb_strlen($qNormalized) >= 4 && $qNormalized !== $q) {
-                $w->orWhereRaw("REPLACE(REPLACE(REPLACE(REPLACE(LOWER(sku), ' ', ''), '-', ''), '.', ''), '/', '') LIKE ?", ['%'.mb_strtolower($qNormalized).'%']);
-                $w->orWhereRaw("REPLACE(REPLACE(REPLACE(REPLACE(LOWER(barcode), ' ', ''), '-', ''), '.', ''), '/', '') LIKE ?", ['%'.mb_strtolower($qNormalized).'%']);
+            // Нормалізований пошук по КОДУ (без роздільників) — як у CatalogQuery::applySearch.
+            // Без умови `$qNormalized !== $q`: запит «1092073900» мусить знаходити код «10920739-00»,
+            // бо роздільники стоять у колонці, а не в запиті.
+            if (mb_strlen($qNormalized) >= 4) {
+                foreach (['sku', 'barcode', 'cross_code', 'extra_codes'] as $col) {
+                    $w->orWhereRaw("REPLACE(REPLACE(REPLACE(REPLACE(LOWER(COALESCE($col,'')), ' ', ''), '-', ''), '.', ''), '/', '') LIKE ?", ['%'.mb_strtolower($qNormalized).'%']);
+                }
             }
         };
 
